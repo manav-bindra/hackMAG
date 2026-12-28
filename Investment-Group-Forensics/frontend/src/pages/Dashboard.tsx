@@ -11,6 +11,7 @@ import { deriveInvestigationMetrics } from '@/utils/investigationMetrics';
 import { isBackendAnalysisResponse } from '@/types/investigation';
 import { getProvenanceBadgeClass, getProvenanceLabel } from '@/utils/provenance';
 import RiskBreakdown from '@/components/dashboard/RiskBreakdown';
+import OverallRiskIndicatorCard from '@/components/dashboard/OverallRiskIndicatorCard';
 import RecentFindings from '@/components/dashboard/RecentFindings';
 
 function UnavailableCard({ title, message }: { title: string; message: string }) {
@@ -75,50 +76,20 @@ export default function Dashboard() {
 
           <div className="mt-6 grid gap-5 md:grid-cols-2">
             {backendResult ? (
-              <div className="card card-pad">
-                <h2 className="text-base font-semibold">Overall Risk Indicator</h2>
-                <p className="mt-3 font-display text-3xl font-semibold text-white">{investigation.overall_score} / {investigation.max_possible_score}</p>
-                <p className="mt-2 text-sm text-slate-400">Risk level: {investigation.risk_level}</p>
-                {(() => {
-                  const score = Number(investigation.overall_score);
-                  const assessment = score <= 29
-                    ? { label: 'RECOMMENDED', title: 'Lower-risk assessment', style: 'border-success-500/40 bg-success-500/10 text-success-300' }
-                    : score <= 59
-                      ? { label: 'CAUTION', title: 'Moderate-risk assessment', style: 'border-warning-400/40 bg-warning-400/10 text-warning-300' }
-                      : { label: 'NOT RECOMMENDED', title: 'High-risk assessment', style: 'border-danger-500/40 bg-danger-500/10 text-danger-300' };
-                  const categories = investigation.categories ?? {};
-                  const activeSignals = Object.entries(categories)
-                    .filter(([, value]) => Number(value?.score ?? 0) > 0)
-                    .map(([name]) => ({
-                      similarity: 'Repeated promotional activity',
-                      bursts: 'Coordinated activity bursts',
-                      claims: 'Suspicious investment claims',
-                      links: 'Suspicious links',
-                    }[name] ?? name));
-                  return (
-                    <div className={`mt-4 rounded-xl border p-4 ${assessment.style}`}>
-                      <p className="text-xs font-semibold uppercase tracking-wider">Assessment result</p>
-                      <p className="mt-1 font-display text-2xl font-bold">{assessment.label}</p>
-                      <p className="mt-1 text-sm font-semibold">{assessment.title}</p>
-                      <p className="mt-2 text-xs leading-relaxed">
-                        {assessment.label === 'RECOMMENDED'
-                          ? 'The available evidence does not currently show substantial suspicious activity. Continue independent verification.'
-                          : assessment.label === 'CAUTION'
-                            ? 'The available evidence shows notable indicators that warrant caution and independent verification.'
-                            : 'The available evidence shows substantial suspicious activity and this source should not be relied on for investment recommendations without further independent verification.'}
-                      </p>
-                      {activeSignals.length > 0 && (
-                        <p className="mt-2 text-xs leading-relaxed">
-                          Main contributing signals: {activeSignals.join(', ')}.
-                        </p>
-                      )}
-                      <p className="mt-2 text-xs leading-relaxed">This is an assessment of the group/investigation, not personal financial advice.</p>
-                    </div>
-                  );
-                })()}
-                <p className="mt-4 text-xs leading-relaxed text-slate-500">{investigation.explanation}</p>
-                <p className="mt-3 text-xs leading-relaxed text-slate-500">{investigation.disclaimer}</p>
-              </div>
+              <OverallRiskIndicatorCard
+                score={Number(investigation.overall_score)}
+                maxScore={Number(investigation.max_possible_score)}
+                riskLevel={investigation.risk_level}
+                signals={Object.entries(investigation.categories ?? {})
+                  .filter(([, value]) => Number(value?.score ?? 0) > 0)
+                  .map(([name]) => ({
+                    similarity: 'Repeated promotional activity',
+                    bursts: 'Coordinated activity bursts',
+                    claims: 'Suspicious investment claims',
+                    links: 'Suspicious links',
+                  }[name] ?? name))}
+                qualification="This is an assessment of the group/investigation, not personal financial advice."
+              />
             ) : (
               <UnavailableCard title="Overall Risk Indicator" message="Unavailable: the selected result does not include an overall risk score or level." />
             )}

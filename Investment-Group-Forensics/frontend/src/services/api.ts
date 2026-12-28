@@ -7,13 +7,13 @@ import axios from 'axios';
  * falls back to synthetic demonstration data.
  */
 
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '';
+export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').trim().replace(/\/+$/, '');
 
 export const isBackendConfigured = () => API_BASE_URL.length > 0;
 
 const api = axios.create({
   baseURL: API_BASE_URL || undefined,
-  timeout: 30000,
+  timeout: 120000,
 });
 
 api.interceptors.request.use((config) => {
@@ -43,6 +43,9 @@ export function normalizeError(err: unknown): ApiError {
         typeof detail === 'string' ? detail : `Request failed with status ${err.response.status}.`,
         err.response.status,
       );
+    }
+    if (err.code === 'ECONNABORTED' || err.code === 'ETIMEDOUT') {
+      return new ApiError('Analysis request timed out before the backend finished responding. Please try again.');
     }
     return new ApiError('Cannot reach the analysis backend. Check your connection and try again.');
   }

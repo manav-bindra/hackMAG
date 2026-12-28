@@ -336,6 +336,18 @@ export async function analyzeUrl(url: string): Promise<InvestigationResult> {
     const assessment = asRecord(data.overall_assessment);
     const claimsCategory = asRecord(data.unified_claim_category);
     const suspiciousLinks = asArray(data.suspicious_links);
+    const detectedClaims = asArray(data.detected_claims).map((item) => asRecord(item));
+    const messageGrades = detectedClaims.map((claim, index) => {
+      const severity = String(claim.risk_level ?? 'Low');
+      return {
+        index,
+        sender: stringValue(claim.sender, 'Webpage'),
+        timestamp: normalizeTimestamp(claim.timestamp),
+        message: stringValue(claim.message),
+        grade: severity,
+        reasons: asArray(claim.reasons).map((reason) => stringValue(reason)).filter(Boolean),
+      };
+    });
     const wrapped = {
       filename: stringValue(data.url_submitted, url),
       platform: 'Public webpage',
@@ -358,6 +370,7 @@ export async function analyzeUrl(url: string): Promise<InvestigationResult> {
       top_suspicious_senders: [],
       weights_used: {},
       thresholds_used: asRecord(assessment.thresholds_used),
+      message_grades: messageGrades,
       raw: data,
     } as BackendAnalysisResponse & { raw: unknown };
     return normalizeBackendResponse(wrapped);

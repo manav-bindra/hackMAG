@@ -411,6 +411,186 @@ class URLAnalyzerTests(unittest.TestCase):
         )
         self.assertGreaterEqual(report["categories"]["claims"]["score"], 25.0)
 
+    def test_fictional_test_page_context_findings_and_breakdown(self):
+        html = (
+            "<html><head><title>Fictional Test Page</title></head><body>"
+            "<h1>FICTIONAL TEST PAGE — NO REAL INVESTMENTS OR FINANCIAL SERVICES</h1>"
+            "<p>This page is created exclusively to test Crowd X-ray URL analysis.</p>"
+            "<p>Guaranteed 40% monthly returns.</p>"
+            "<p>Zero risk investment opportunity.</p>"
+            "<p>Limited slots available — invest today before this opportunity disappears!</p>"
+            "<p>Guaranteed 40% monthly returns.</p>"
+            "<blockquote>\"I doubled my money in 7 days!\" — Fictional testimonial.</blockquote>"
+            "<p>All investment claims and testimonials are fabricated.</p>"
+            "</body></html>"
+        )
+
+        def handler(request):
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html; charset=utf-8"},
+                text=html,
+                request=request,
+            )
+
+        report = analyze_url(
+            "https://example.com/fictional-test",
+            resolver=resolver_for({}),
+            client=mock_client(handler),
+        )
+
+        fictional = report["fictional_context"]
+        self.assertTrue(fictional["is_fictional_or_test_page"])
+        self.assertTrue(fictional["signals"])
+        self.assertTrue(fictional["testimonials"])
+
+        findings = report["findings"]
+        self.assertTrue(findings)
+        # Ensure disclaimers & fictional testimonials are NOT flagged as findings.
+        for item in findings:
+            lower_excerpt = item["excerpt"].lower()
+            self.assertNotIn("no real investments", lower_excerpt)
+            self.assertNotIn("created exclusively to test", lower_excerpt)
+            self.assertNotIn("all investment claims and testimonials are fabricated", lower_excerpt)
+            self.assertNotIn("fictional testimonial", lower_excerpt)
+            # Individual excerpts only, never the whole page.
+            self.assertLess(len(item["excerpt"]), 200)
+            self.assertTrue(item["title"])
+            self.assertTrue(item["explanation"])
+            self.assertIn(item["severity"], {"Low", "Medium", "High"})
+            self.assertTrue(item["is_fictional_context"])
+
+        # Repeated identical "Guaranteed 40% monthly returns." must be deduplicated.
+        guaranteed_cards = [f for f in findings if f["category"] == "guaranteed_returns"]
+        self.assertEqual(len(guaranteed_cards), 1)
+        self.assertTrue(guaranteed_cards[0]["highlighted_phrases"])
+
+        categories = {f["category"] for f in findings}
+        self.assertIn("guaranteed_returns", categories)
+        self.assertIn("risk_free_investment", categories)
+        self.assertIn("urgency_tactic", categories)
+        self.assertNotIn("double_your_money", categories)
+
+        # Breakdown sums accurately to overall_assessment score and matches top-level score.
+        breakdown = report["score_breakdown"]
+        self.assertEqual(breakdown["total_score"], report["overall_assessment"]["score"])
+        self.assertEqual(breakdown["total_score"], report["risk_score"])
+        self.assertEqual(breakdown["risk_level"], report["overall_assessment"]["risk_level"])
+        item_sum = round(sum(item["points"] for item in breakdown["items"]), 2)
+        self.assertEqual(item_sum, breakdown["total_score"])
+
+        # Plain-language explanation contains no raw backend field names and notes fictional context.
+        explanation = report["assessment_explanation"]
+        for raw_key in ("claim_detector_assessment", "unified_claim_category", "overall_assessment"):
+            self.assertNotIn(raw_key, explanation)
+        self.assertIn("fictional", explanation.lower())
+
+        # Repetitive disclaimer removed from warnings.
+        self.assertNotIn(
+            "Automated page evidence is not proof of fraud and external claims could not be independently verified.",
+            report["warnings"],
+        )
+        self.assertTrue(report["recommended_next_steps"])
+
+    def test_clean_page_has_empty_findings_and_breakdown(self):
+        html = (
+            "<html><head><title>Investor Education</title></head><body>"
+            "<p>Compare fees and read audited annual reports before investing.</p>"
+            "</body></html>"
+        )
+
+        def handler(request):
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html; charset=utf-8"},
+                text=html,
+                request=request,
+            )
+
+        report = analyze_url(
+            "https://example.com/education",
+            resolver=resolver_for({}),
+            client=mock_client(handler),
+        )
+        self.assertEqual(report["findings"], [])
+        self.assertEqual(report["score_breakdown"]["items"], [])
+        self.assertEqual(report["score_breakdown"]["total_score"], 0.0)
+        self.assertFalse(report["fictional_context"]["is_fictional_or_test_page"])
+        self.assertEqual(report["risk_level"], "Low")
+
+    def test_urgency_excerpts_are_grouped_as_medium_and_join_now_is_contextual(self):
+        html = (
+            "<html><head><title>VIP Club</title></head><body>"
+            "<p>Limited Slots Available — Join Today!</p>"
+            "<p>JOIN NOW</p>"
+            "<p>Limited Time Opportunity!</p>"
+            "<p>Limited Slots Available — Join Today!</p>"
+            "</body></html>"
+        )
+
+        def handler(request):
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html; charset=utf-8"},
+                text=html,
+                request=request,
+            )
+
+        report = analyze_url(
+            "https://example.com/urgency",
+            resolver=resolver_for({}),
+            client=mock_client(handler),
+        )
+        findings = report["findings"]
+        self.assertEqual(len(findings), 1)
+        urgency = findings[0]
+        self.assertEqual(urgency["category"], "urgency_tactic")
+        self.assertEqual(urgency["title"], "Urgency and scarcity")
+        self.assertEqual(urgency["severity"], "Medium")
+        self.assertNotIn("Why it matters:", urgency["explanation"])
+
+        excerpt_texts = [item["text"] for item in urgency["excerpts"]]
+        self.assertEqual(
+            excerpt_texts,
+            [
+                "Limited Slots Available — Join Today!",
+                "Limited Time Opportunity!",
+                "JOIN NOW",
+            ],
+        )
+        # Contextual CTA must not independently highlight or inflate score.
+        self.assertTrue(urgency["excerpts"][2]["contextual"])
+        self.assertEqual(urgency["excerpts"][2]["highlighted_phrases"], [])
+        self.assertEqual(report["risk_score"], 10.0)
+        self.assertEqual(report["risk_level"], "Low")
+
+    def test_generic_cta_alone_is_not_flagged(self):
+        html = (
+            "<html><head><title>Portal</title></head><body>"
+            "<a href='/join'>JOIN NOW</a>"
+            "<a href='/info'>Learn more</a>"
+            "<a href='/go'>Click here</a>"
+            "</body></html>"
+        )
+
+        def handler(request):
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html; charset=utf-8"},
+                text=html,
+                request=request,
+            )
+
+        report = analyze_url(
+            "https://example.com/cta-only",
+            resolver=resolver_for({}),
+            client=mock_client(handler),
+        )
+        self.assertEqual(report["findings"], [])
+        self.assertEqual(report["detected_claims"], [])
+        self.assertEqual(report["risk_score"], 0.0)
+        self.assertEqual(report["risk_level"], "Low")
+
 
 if __name__ == "__main__":
     unittest.main()

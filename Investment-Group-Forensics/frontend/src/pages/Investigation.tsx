@@ -1,22 +1,59 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FileText, ImageIcon, Link2, Type, Radar, AlertTriangle, CheckCircle2, ArrowRight } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  ChartNoAxesGantt,
+  CheckCircle2,
+  FileText,
+  Ghost,
+  ImageIcon,
+  Link2,
+  MessagesSquare,
+  Network,
+  Radar,
+  Type,
+  Users,
+  Zap,
+} from 'lucide-react';
 import PageHeader from '@/components/navigation/PageHeader';
 import FileDropzone from '@/components/upload/FileDropzone';
+import URLInput from '@/components/upload/URLInput';
+import TextInput from '@/components/upload/TextInput';
 import ErrorState from '@/components/common/ErrorState';
+import QuickAnalysisResults, { type QuickInputType } from '@/components/dashboard/QuickAnalysisResults';
 import { useInvestigation } from '@/context/InvestigationContext';
 import { analyzeChat, analyzeScreenshot, analyzeText, analyzeUrl } from '@/services/investigationService';
-import type { InvestigationResult } from '@/types/investigation';
+import { isBackendAnalysisResponse, type BackendAnalysisResponse, type InvestigationResult } from '@/types/investigation';
 import { isBackendConfigured } from '@/services/api';
 import { getProvenanceBadgeClass, getProvenanceLabel } from '@/utils/provenance';
 
-type TabId = 'chat' | 'screenshot' | 'url' | 'text';
+type InvestigationMode = 'select' | 'group' | 'quick';
 
-const TABS: { id: TabId; label: string; icon: typeof FileText }[] = [
-  { id: 'chat', label: 'Chat Export', icon: FileText },
+const QUICK_TABS: { id: QuickInputType; label: string; icon: typeof ImageIcon }[] = [
   { id: 'screenshot', label: 'Screenshot', icon: ImageIcon },
-  { id: 'url', label: 'URL', icon: Link2 },
+  { id: 'url', label: 'Website URL', icon: Link2 },
   { id: 'text', label: 'Text', icon: Type },
+];
+
+const GROUP_INPUTS = [
+  'WhatsApp TXT exports',
+  'Telegram JSON exports',
+  'Telegram HTML exports',
+];
+
+const GROUP_HIGHLIGHTS = [
+  { label: 'Ghost Town Replay', icon: Ghost },
+  { label: 'Pivot Timeline', icon: ChartNoAxesGantt },
+  { label: 'Crowd Signals', icon: MessagesSquare },
+  { label: 'X-ray Map', icon: Network },
+];
+
+const QUICK_INPUTS = [
+  'Screenshot (PNG/JPG)',
+  'Website URL',
+  'Pasted text',
 ];
 
 const CHAT_ACCEPT = '.txt,.json,.html,.htm';
@@ -38,14 +75,24 @@ function validateImage(file: File): string | null {
 export default function Investigation() {
   const navigate = useNavigate();
   const { investigation, setInvestigation, setLoading, loading, pushToast } = useInvestigation();
-  const [tab, setTab] = useState<TabId>('chat');
+  const [mode, setMode] = useState<InvestigationMode>('select');
+  const [quickTab, setQuickTab] = useState<QuickInputType>('screenshot');
   const [chatFile, setChatFile] = useState<File | null>(null);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [text, setText] = useState('');
   const [url, setUrl] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [quickResult, setQuickResult] = useState<{
+    type: QuickInputType;
+    data: BackendAnalysisResponse & { raw?: unknown };
+  } | null>(null);
 
-  const runAnalysis = async (fn: () => Promise<InvestigationResult>) => {
+  const switchMode = (nextMode: InvestigationMode) => {
+    setMode(nextMode);
+    setError(null);
+  };
+
+  const runGroupAnalysis = async (fn: () => Promise<InvestigationResult>) => {
     setLoading(true);
     setError(null);
     try {
@@ -62,11 +109,41 @@ export default function Investigation() {
     }
   };
 
+  const runQuickAnalysis = async (
+    type: QuickInputType,
+    fn: () => Promise<InvestigationResult>,
+  ) => {
+    setLoading(true);
+    setError(null);
+    setQuickResult(null);
+    try {
+      const result = await fn();
+      if (!isBackendAnalysisResponse(result)) {
+        throw new Error('Unexpected response format received from the analysis backend.');
+      }
+      setQuickResult({ type, data: result as BackendAnalysisResponse & { raw?: unknown } });
+      pushToast('success', 'Quick analysis completed using real backend data.');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Analysis failed unexpectedly.';
+      setError(message);
+      pushToast('error', message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const pageSubtitle =
+    mode === 'group'
+      ? 'Upload a WhatsApp or Telegram export to run full Group Forensics across coordinated activity, timelines, and message clusters.'
+      : mode === 'quick'
+        ? 'Assess an individual screenshot, public website URL, or pasted pitch without generating group-level visualizations.'
+        : 'Choose full Group Forensics for exported group chats or Quick Analysis for a single suspicious item.';
+
   return (
     <div className="mx-auto max-w-6xl">
       <PageHeader
         title="New Investigation"
-        subtitle="Supported workflows use the local CrowdXray backend. Unsupported OCR or URL responses are reported explicitly."
+        subtitle={pageSubtitle}
         breadcrumbs={[{ label: 'Home', to: '/' }, { label: 'Investigation' }]}
         actions={<span className={getProvenanceBadgeClass(investigation)}>{getProvenanceLabel(investigation)}</span>}
       />
@@ -78,72 +155,333 @@ export default function Investigation() {
         </div>
       )}
 
-      <div className="mb-6 flex flex-wrap gap-2" role="tablist" aria-label="Input type">
-        {TABS.map(({ id, label, icon: Icon }) => (
-          <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)} className={`chip ${tab === id ? 'chip-active' : ''} px-4 py-2 text-sm`}>
-            <Icon className="h-4 w-4" /> {label}
-          </button>
-        ))}
-      </div>
+      {mode === 'select' && (
+        <>
+          <div className="grid gap-6 lg:grid-cols-2 lg:items-stretch">
+            {/* LEFT CARD — Group Forensics (Primary) */}
+            <section
+              className="flex flex-col rounded-2xl border border-primary-500/50 bg-navy-900/90 p-6 shadow-card ring-1 ring-primary-500/15 transition-colors hover:border-primary-400/70 sm:p-7"
+              aria-labelledby="group-forensics-title"
+            >
+              <div className="flex items-start justify-between gap-4">
+                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-primary-600/20 text-primary-300 ring-1 ring-primary-500/40">
+                  <Users className="h-6 w-6" />
+                </span>
+                <span className="rounded-full border border-primary-400/35 bg-primary-500/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-primary-200">
+                  Core Investigation
+                </span>
+              </div>
 
-      {error && <div className="mb-6"><ErrorState title="Analysis could not start" message={error} onRetry={() => setError(null)} /></div>}
+              <h2 id="group-forensics-title" className="mt-5 text-2xl font-semibold tracking-tight text-white">
+                Group Forensics
+              </h2>
+              <p className="mt-2.5 text-sm leading-relaxed text-slate-300">
+                Investigate coordinated activity, suspicious communication patterns and manufactured consensus across group conversations.
+              </p>
 
-      {loading && (
-        <div className="card card-pad mb-6" role="status">
-          <p className="flex items-center gap-2 text-sm text-slate-300">
-            <Radar className="h-4 w-4 animate-pulse text-primary-400" /> Processing backend analysis…
-          </p>
+              <div className="mt-6">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Supported inputs
+                </p>
+                <ul className="mt-2.5 space-y-2 text-sm text-slate-200">
+                  {GROUP_INPUTS.map((item) => (
+                    <li key={item} className="flex items-center gap-2">
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-primary-300" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="mt-6">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Included forensic views
+                </p>
+                <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {GROUP_HIGHLIGHTS.map(({ label, icon: Icon }) => (
+                    <div
+                      key={label}
+                      className="flex items-center gap-2 rounded-xl border border-navy-700/80 bg-navy-850/70 px-3 py-2 text-xs font-medium text-slate-200"
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0 text-primary-300" />
+                      <span>{label}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="mt-auto pt-7">
+                <button
+                  type="button"
+                  onClick={() => switchMode('group')}
+                  className="btn-primary w-full py-3"
+                >
+                  Start Group Investigation <ArrowRight className="h-4 w-4" />
+                </button>
+              </div>
+            </section>
+
+            {/* RIGHT CARD — Quick Analysis (Secondary) */}
+            <section
+              className="flex flex-col rounded-2xl border border-navy-700/80 bg-navy-900/70 p-6 shadow-card transition-colors hover:border-navy-600 sm:p-7"
+              aria-labelledby="quick-analysis-title"
+            >
+              <div className="flex items-start justify-between gap-4">
+                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-navy-600 bg-navy-850 text-accent-300">
+                  <Zap className="h-5 w-5" />
+                </span>
+                <span className="rounded-full border border-navy-600 bg-navy-850 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Single Item
+                </span>
+              </div>
+
+              <h2 id="quick-analysis-title" className="mt-5 text-2xl font-semibold tracking-tight text-white">
+                Quick Analysis
+              </h2>
+              <p className="mt-2.5 text-sm leading-relaxed text-slate-400">
+                Quickly assess an individual suspicious investment pitch, website or piece of content.
+              </p>
+
+              <div className="mt-6">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Supported inputs
+                </p>
+                <ul className="mt-2.5 space-y-2 text-sm text-slate-300">
+                  {QUICK_INPUTS.map((item) => (
+                    <li key={item} className="flex items-center gap-2">
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-slate-500" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="mt-6 rounded-xl border border-navy-700/70 bg-navy-850/45 p-3.5 text-xs leading-relaxed text-slate-400">
+                Returns a structured assessment with risk score, indicators, extracted evidence, explanation, and analysis limitations. Does not generate group activity charts.
+              </div>
+
+              <div className="mt-auto pt-7">
+                <button
+                  type="button"
+                  onClick={() => switchMode('quick')}
+                  className="btn-ghost w-full py-3"
+                >
+                  Start Quick Analysis <ArrowRight className="h-4 w-4" />
+                </button>
+              </div>
+            </section>
+          </div>
+
+          <div className="card mt-6 flex flex-col items-start justify-between gap-4 p-5 sm:flex-row sm:items-center">
+            <div className="flex items-start gap-3">
+              <FileText className="mt-0.5 h-5 w-5 shrink-0 text-primary-300" />
+              <div>
+                <h3 className="text-sm font-semibold text-white">Real backend analysis only</h3>
+                <p className="mt-1 text-xs text-slate-400">
+                  Every workflow sends requests to your FastAPI backend; errors never fall back to mock data.
+                </p>
+              </div>
+            </div>
+            <button onClick={() => navigate('/dashboard')} className="btn-ghost shrink-0" disabled={loading}>
+              Go to Dashboard <ArrowRight className="h-4 w-4" />
+            </button>
+          </div>
+        </>
+      )}
+
+      {mode === 'group' && (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => switchMode('select')}
+              className="btn-ghost px-3 py-2 text-xs"
+              disabled={loading}
+            >
+              <ArrowLeft className="h-3.5 w-3.5" /> Back to Investigation Options
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/dashboard')}
+              className="btn-ghost px-3 py-2 text-xs"
+              disabled={loading}
+            >
+              Go to Dashboard <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          {error && (
+            <ErrorState
+              title="Analysis could not start"
+              message={error}
+              onRetry={() => setError(null)}
+            />
+          )}
+
+          {loading && (
+            <div className="card card-pad" role="status">
+              <p className="flex items-center gap-2 text-sm text-slate-300">
+                <Radar className="h-4 w-4 animate-pulse text-primary-400" /> Processing backend group analysis…
+              </p>
+            </div>
+          )}
+
+          <section className="card card-pad">
+            <div className="flex items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-600/20 text-primary-300 ring-1 ring-primary-500/40">
+                <Users className="h-5 w-5" />
+              </span>
+              <div>
+                <h2 className="text-base font-semibold text-white">Group Forensics — Chat Export</h2>
+                <p className="mt-1 text-xs text-slate-400">
+                  WhatsApp .txt · Telegram .json, .html, or .htm (up to 10 MB)
+                </p>
+              </div>
+            </div>
+            <div className="mt-5">
+              <FileDropzone
+                accept={CHAT_ACCEPT}
+                label="Drag & drop a chat export here"
+                hint="Supported exports up to 10 MB"
+                file={chatFile}
+                onFile={setChatFile}
+                validate={validateChat}
+                uploading={loading}
+              />
+            </div>
+            <button
+              onClick={() => void runGroupAnalysis(() => analyzeChat(chatFile!))}
+              disabled={!chatFile || loading}
+              className="btn-primary mt-4 w-full"
+            >
+              <Radar className="h-4 w-4" /> Analyse Chat Export
+            </button>
+          </section>
         </div>
       )}
 
-      {tab === 'chat' && (
-        <section className="card card-pad">
-          <h2 className="text-base font-semibold">Chat Export</h2>
-          <p className="mt-1 text-xs text-slate-500">WhatsApp .txt · Telegram .json, .html, or .htm</p>
-          <div className="mt-4">
-            <FileDropzone accept={CHAT_ACCEPT} label="Drag & drop a chat export here" hint="Supported exports up to 10 MB" file={chatFile} onFile={setChatFile} validate={validateChat} uploading={loading} />
+      {mode === 'quick' && (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => switchMode('select')}
+              className="btn-ghost px-3 py-2 text-xs"
+              disabled={loading}
+            >
+              <ArrowLeft className="h-3.5 w-3.5" /> Back to Investigation Options
+            </button>
           </div>
-          <button onClick={() => void runAnalysis(() => analyzeChat(chatFile!))} disabled={!chatFile || loading} className="btn-primary mt-4 w-full">
-            <Radar className="h-4 w-4" /> Analyse Chat Export
-          </button>
-        </section>
-      )}
 
-      {tab === 'text' && (
-        <section className="card card-pad">
-          <h2 className="text-base font-semibold">Pasted Chat Text</h2>
-          <textarea className="mt-4 min-h-48 w-full rounded-xl border border-navy-700 bg-navy-850 p-3 text-sm" value={text} onChange={(event) => setText(event.target.value)} placeholder="Paste chat messages or investment promotion text…" />
-          <button onClick={() => void runAnalysis(() => analyzeText(text))} disabled={!text.trim() || loading} className="btn-primary mt-4 w-full">Analyse Pasted Text</button>
-        </section>
-      )}
-
-      {tab === 'screenshot' && (
-        <section className="card card-pad">
-          <h2 className="text-base font-semibold">Screenshot OCR</h2>
-          <p className="mt-1 text-xs text-slate-500">JPG/JPEG/PNG, processed by the backend when Tesseract OCR is available.</p>
-          <div className="mt-4">
-            <FileDropzone accept={IMAGE_ACCEPT} label="Upload a screenshot" hint="JPG, JPEG or PNG up to 10 MB" file={imageFile} onFile={setImageFile} validate={validateImage} uploading={loading} />
+          <div className="flex flex-wrap gap-2" role="tablist" aria-label="Quick Analysis input type">
+            {QUICK_TABS.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={quickTab === id}
+                disabled={loading}
+                onClick={() => {
+                  setQuickTab(id);
+                  setError(null);
+                  setQuickResult(null);
+                }}
+                className={`chip ${quickTab === id ? 'chip-active' : ''} px-4 py-2 text-sm`}
+              >
+                <Icon className="h-4 w-4" /> {label}
+              </button>
+            ))}
           </div>
-          <button onClick={() => void runAnalysis(() => analyzeScreenshot(imageFile!))} disabled={!imageFile || loading} className="btn-primary mt-4 w-full">Analyse Screenshot</button>
-        </section>
-      )}
 
-      {tab === 'url' && (
-        <section className="card card-pad">
-          <h2 className="text-base font-semibold">Public URL Investigation</h2>
-          <p className="mt-1 text-xs text-slate-500">Uses the backend’s safe public HTTP(S) webpage workflow; private/internal destinations are rejected.</p>
-          <input className="mt-4 w-full rounded-xl border border-navy-700 bg-navy-850 p-3 text-sm" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://example.com" />
-          <button onClick={() => void runAnalysis(() => analyzeUrl(url))} disabled={!url.trim() || loading} className="btn-primary mt-4 w-full">Analyse Public URL</button>
-        </section>
-      )}
+          {error && (
+            <ErrorState
+              title="Analysis could not start"
+              message={error}
+              onRetry={() => setError(null)}
+            />
+          )}
 
-      <div className="card mt-6 flex flex-col items-start justify-between gap-4 p-5 sm:flex-row sm:items-center">
-        <div className="flex items-start gap-3">
-          <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-success-400" />
-          <div><h3 className="text-sm font-semibold text-white">Backend-supported analysis inputs</h3><p className="mt-1 text-xs text-slate-400">Real responses are stored as the selected investigation; failures do not fall back to mock data.</p></div>
+          {loading && (
+            <div className="card card-pad" role="status">
+              <p className="flex items-center gap-2 text-sm text-slate-300">
+                <Radar className="h-4 w-4 animate-pulse text-primary-400" /> Processing backend analysis…
+              </p>
+            </div>
+          )}
+
+          {quickResult ? (
+            <QuickAnalysisResults
+              inputType={quickResult.type}
+              result={quickResult.data}
+              onReset={() => {
+                setQuickResult(null);
+                setError(null);
+              }}
+              onBackToModes={() => switchMode('select')}
+            />
+          ) : (
+            <>
+              {quickTab === 'screenshot' && (
+                <section className="card card-pad">
+                  <h2 className="text-base font-semibold text-white">Screenshot OCR</h2>
+                  <p className="mt-1 text-xs text-slate-400">
+                    JPG, JPEG, or PNG up to 10 MB. Text is extracted locally with Tesseract OCR on the backend.
+                  </p>
+                  <div className="mt-4">
+                    <FileDropzone
+                      accept={IMAGE_ACCEPT}
+                      label="Upload a screenshot"
+                      hint="JPG, JPEG or PNG up to 10 MB"
+                      file={imageFile}
+                      onFile={setImageFile}
+                      validate={validateImage}
+                      preview
+                      uploading={loading}
+                    />
+                  </div>
+                  <button
+                    onClick={() => void runQuickAnalysis('screenshot', () => analyzeScreenshot(imageFile!))}
+                    disabled={!imageFile || loading}
+                    className="btn-primary mt-4 w-full"
+                  >
+                    <Radar className="h-4 w-4" /> Analyse Screenshot
+                  </button>
+                </section>
+              )}
+
+              {quickTab === 'url' && (
+                <section className="card card-pad">
+                  <h2 className="text-base font-semibold text-white">Website URL Investigation</h2>
+                  <p className="mt-1 mb-4 text-xs text-slate-400">
+                    Safely fetches and assesses a public HTTP(S) webpage. Private and internal addresses are rejected.
+                  </p>
+                  <URLInput
+                    value={url}
+                    onChange={setUrl}
+                    onAnalyse={() => void runQuickAnalysis('url', () => analyzeUrl(url))}
+                    busy={loading}
+                  />
+                </section>
+              )}
+
+              {quickTab === 'text' && (
+                <section className="card card-pad">
+                  <h2 className="text-base font-semibold text-white">Pasted Text Analysis</h2>
+                  <p className="mt-1 mb-4 text-xs text-slate-400">
+                    Paste a suspicious investment pitch, forwarded message, or promotional text to check for risk indicators.
+                  </p>
+                  <TextInput
+                    value={text}
+                    onChange={setText}
+                    onAnalyse={() => void runQuickAnalysis('text', () => analyzeText(text))}
+                    busy={loading}
+                  />
+                </section>
+              )}
+            </>
+          )}
         </div>
-        <button onClick={() => navigate('/dashboard')} className="btn-ghost shrink-0" disabled={loading}>Go to Dashboard <ArrowRight className="h-4 w-4" /></button>
-      </div>
+      )}
     </div>
   );
 }

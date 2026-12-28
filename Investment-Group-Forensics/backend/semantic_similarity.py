@@ -83,9 +83,10 @@ def _load_encoder(model_name: str) -> Encoder:
             "Install backend dependencies with `pip install -r requirements.txt`."
         ) from exc
 
-    return SentenceTransformer(model_name)
-
-    return SentenceTransformer(model_name)
+    try:
+        return SentenceTransformer(model_name, local_files_only=True)
+    except (OSError, ValueError):
+        return SentenceTransformer(model_name)
 
 
 def _to_vectors(raw_embeddings: Any, expected_count: int) -> list[list[float]]:
